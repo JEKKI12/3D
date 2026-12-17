@@ -1,0 +1,2180 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#0b1120">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>3-View 3D Skaner — AR & VR Rekonstruksiya</title>
+
+    <!-- Tailwind CSS & FontAwesome -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+    <!-- Three.js ES Modules Import Map -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <style>
+        :root {
+            --bg-dark: #070d19;
+            --card-dark: #111b2e;
+            --accent: #38bdf8;
+        }
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100dvh;
+            overflow: hidden;
+            background-color: var(--bg-dark);
+            color: #f1f5f9;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+            overscroll-behavior: none;
+        }
+        .step-panel {
+            display: none;
+            width: 100%;
+            height: 100%;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .step-panel.active {
+            display: flex;
+        }
+        .photo-slot {
+            position: relative;
+            aspect-ratio: 1 / 1;
+            border: 2px dashed rgba(56, 189, 248, 0.45);
+            border-radius: 1rem;
+            background: radial-gradient(circle at center, #132038 0%, #0b1324 100%);
+            overflow: hidden;
+            transition: border-color 0.25s ease, transform 0.15s ease;
+        }
+        .photo-slot.loaded {
+            border-style: solid;
+            border-color: rgba(16, 185, 129, 0.7);
+        }
+        .safe-top {
+            padding-top: max(0.75rem, env(safe-area-inset-top));
+        }
+        .safe-bottom {
+            padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+        }
+        .glass {
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+        }
+        #ar-canvas-container, #vr-canvas-container, #three-container {
+            touch-action: none;
+        }
+        #ar-overlay {
+            pointer-events: none;
+        }
+        #ar-overlay button, #ar-overlay input, #ar-overlay .interactive-ui {
+            pointer-events: auto;
+        }
+        /* Cardboard stereo divider */
+        #vr-stereo-divider {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 50%;
+            width: 2px;
+            background: rgba(255, 255, 255, 0.35);
+            transform: translateX(-50%);
+            pointer-events: none;
+            z-index: 15;
+        }
+        canvas {
+            display: block;
+        }
+        input[type="range"] {
+            accent-color: #38bdf8;
+        }
+    </style>
+</head>
+<body class="flex flex-col select-none">
+
+    <!-- YUQORI HEADER -->
+    <header class="safe-top bg-slate-900/95 border-b border-slate-800 px-3 py-2.5 flex justify-between items-center z-20 shrink-0">
+        <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+                <i class="fa-solid fa-cubes text-white text-sm"></i>
+            </div>
+            <div>
+                <h1 class="text-sm font-bold tracking-tight text-white leading-tight">3-View 3D AR/VR</h1>
+                <p id="header-env-status" class="text-[10px] text-sky-400 leading-tight">Oldi • Yonbosh • Tepa → 3D</p>
+            </div>
+        </div>
+
+        <nav class="flex gap-1 text-[11px] bg-slate-800/90 p-1 rounded-xl border border-slate-700/70">
+            <button id="badge-step-1" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white font-semibold transition">1. Rasmlar</button>
+            <button id="badge-step-2" class="px-2.5 py-1 rounded-lg text-slate-400 font-medium transition">2. Siluet</button>
+            <button id="badge-step-3" class="px-2.5 py-1 rounded-lg text-slate-400 font-medium transition">3. 3D/AR</button>
+        </nav>
+    </header>
+
+    <!-- HTTPS OGOHLANTIRISH BANNERI (faqat file:// yoki http:// bo'lsa ko'rinadi) -->
+    <div id="https-warning" class="hidden bg-amber-500/15 border-b border-amber-500/40 px-3 py-2 text-[11px] text-amber-200 flex items-center gap-2 shrink-0">
+        <i class="fa-solid fa-shield-halved text-amber-400"></i>
+        <span>Diqqat: Kamera va AR ishlashi uchun sahifani <b>HTTPS</b> (GitHub Pages) orqali oching. Hozirgi manzil himoyalanmagan.</span>
+    </div>
+
+    <!-- ASOSIY KONTENT -->
+    <main class="flex-1 relative overflow-hidden">
+
+        <!-- ================= BOSQICH 1: 3 TOMONDAN RASM OLISH ================= -->
+        <section id="step-1" class="step-panel active flex-col p-3.5 gap-3.5 safe-bottom">
+            <div class="glass p-3 rounded-2xl text-xs text-slate-300 flex items-start gap-2.5">
+                <i class="fa-solid fa-lightbulb text-amber-400 text-base mt-0.5 shrink-0"></i>
+                <div>
+                    <p class="font-semibold text-white mb-0.5">Eng tiniq 3D model uchun:</p>
+                    <p class="text-[11px] leading-relaxed text-slate-300">
+                        Buyumni bir xil rangli fon (oq qogʻoz yoki tekis stol) ustiga qoʻyib, <b>Oldi (0°)</b>, <b>Yonbosh (90°)</b> va <b>Tepa (90° yuqoridan)</b> tomondan suratga oling. Dastur fonni avtomatik kesib, buyumni markazlashtiradi.
+                    </p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <!-- 1. OLDI (FRONT) -->
+                <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-2.5 flex flex-col gap-2">
+                    <div class="flex justify-between items-center">
+                        <span class="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> 1. Oldi (Front)
+                        </span>
+                        <span id="status-front" class="text-[10px] text-slate-500">Yuklanmagan</span>
+                    </div>
+                    <div id="slot-front" class="photo-slot flex flex-col items-center justify-center">
+                        <input type="file" id="input-cam-front" accept="image/*" capture="environment" class="hidden">
+                        <input type="file" id="input-gal-front" accept="image/*" class="hidden">
+                        <img id="img-front" alt="Oldi ko'rinishi" class="hidden w-full h-full object-contain bg-slate-950">
+                        <div id="placeholder-front" class="text-center p-3">
+                            <i class="fa-solid fa-cube text-3xl text-emerald-400/70 mb-2"></i>
+                            <p class="text-xs font-semibold text-slate-200">Toʻgʻri oldidan</p>
+                            <p class="text-[10px] text-slate-400 mt-0.5">X–Y tekisligi</p>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <button data-cam="front" class="btn-cam py-2 bg-sky-600/90 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition">
+                            <i class="fa-solid fa-camera"></i> Kamera
+                        </button>
+                        <button data-gal="front" class="btn-gal py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 flex items-center justify-center gap-1.5 active:scale-95 transition">
+                            <i class="fa-solid fa-image"></i> Galereya
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 2. YONBOSH (SIDE) -->
+                <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-2.5 flex flex-col gap-2">
+                    <div class="flex justify-between items-center">
+                        <span class="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span> 2. Yonbosh (Side)
+                        </span>
+                        <span id="status-side" class="text-[10px] text-slate-500">Yuklanmagan</span>
+                    </div>
+                    <div id="slot-side" class="photo-slot flex flex-col items-center justify-center">
+                        <input type="file" id="input-cam-side" accept="image/*" capture="environment" class="hidden">
+                        <input type="file" id="input-gal-side" accept="image/*" class="hidden">
+                        <img id="img-side" alt="Yonbosh ko'rinishi" class="hidden w-full h-full object-contain bg-slate-950">
+                        <div id="placeholder-side" class="text-center p-3">
+                            <i class="fa-solid fa-arrows-left-right text-3xl text-amber-400/70 mb-2"></i>
+                            <p class="text-xs font-semibold text-slate-200">90° yon tomondan</p>
+                            <p class="text-[10px] text-slate-400 mt-0.5">Z–Y tekisligi</p>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <button data-cam="side" class="btn-cam py-2 bg-sky-600/90 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition">
+                            <i class="fa-solid fa-camera"></i> Kamera
+                        </button>
+                        <button data-gal="side" class="btn-gal py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 flex items-center justify-center gap-1.5 active:scale-95 transition">
+                            <i class="fa-solid fa-image"></i> Galereya
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 3. TEPA (TOP) -->
+                <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-2.5 flex flex-col gap-2">
+                    <div class="flex justify-between items-center">
+                        <span class="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-purple-400"></span> 3. Tepa (Top)
+                        </span>
+                        <span id="status-top" class="text-[10px] text-slate-500">Yuklanmagan</span>
+                    </div>
+                    <div id="slot-top" class="photo-slot flex flex-col items-center justify-center">
+                        <input type="file" id="input-cam-top" accept="image/*" capture="environment" class="hidden">
+                        <input type="file" id="input-gal-top" accept="image/*" class="hidden">
+                        <img id="img-top" alt="Tepa ko'rinishi" class="hidden w-full h-full object-contain bg-slate-950">
+                        <div id="placeholder-top" class="text-center p-3">
+                            <i class="fa-solid fa-arrow-down-short-wide text-3xl text-purple-400/70 mb-2"></i>
+                            <p class="text-xs font-semibold text-slate-200">Toʻgʻri tepadan</p>
+                            <p class="text-[10px] text-slate-400 mt-0.5">X–Z tekisligi</p>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <button data-cam="top" class="btn-cam py-2 bg-sky-600/90 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition">
+                            <i class="fa-solid fa-camera"></i> Kamera
+                        </button>
+                        <button data-gal="top" class="btn-gal py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 flex items-center justify-center gap-1.5 active:scale-95 transition">
+                            <i class="fa-solid fa-image"></i> Galereya
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Namuna (Demo) obyektlar -->
+            <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button id="btn-demo-mug" class="px-3.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-sky-500/30 text-sky-300 text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition">
+                    <i class="fa-solid fa-mug-hot"></i> Demo: Krujka (3 tomonli)
+                </button>
+                <button id="btn-demo-rocket" class="px-3.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-purple-500/30 text-purple-300 text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition">
+                    <i class="fa-solid fa-rocket"></i> Demo: Raketa (3 tomonli)
+                </button>
+            </div>
+
+            <button id="btn-to-step-2" disabled class="mt-auto w-full py-3.5 bg-slate-800 text-slate-500 rounded-2xl font-bold text-sm shadow-lg flex justify-center items-center gap-2 cursor-not-allowed transition">
+                Siluetlarni sozlashga oʻtish <i class="fa-solid fa-arrow-right"></i>
+            </button>
+        </section>
+
+        <!-- ================= BOSQICH 2: SILUET VA VOKSEL SOZLAMALARI ================= -->
+        <section id="step-2" class="step-panel flex-col p-3.5 gap-3 safe-bottom">
+            <div class="flex items-center justify-between text-xs">
+                <span class="text-slate-300 font-medium">Jism oq, fon qora rangda boʻlishi kerak:</span>
+                <span id="mask-coverage-info" class="text-[11px] text-sky-400 font-semibold">Tayyor</span>
+            </div>
+
+            <!-- 3 ta Maska Preview -->
+            <div class="grid grid-cols-3 gap-2">
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-1.5 flex flex-col items-center gap-1">
+                    <span class="text-[10px] font-bold text-emerald-400">Oldi (X–Y)</span>
+                    <canvas id="canvas-mask-front" width="128" height="128" class="w-full aspect-square bg-black rounded-lg border border-slate-700"></canvas>
+                </div>
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-1.5 flex flex-col items-center gap-1">
+                    <span class="text-[10px] font-bold text-amber-400">Yonbosh (Z–Y)</span>
+                    <canvas id="canvas-mask-side" width="128" height="128" class="w-full aspect-square bg-black rounded-lg border border-slate-700"></canvas>
+                </div>
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-1.5 flex flex-col items-center gap-1">
+                    <span class="text-[10px] font-bold text-purple-400">Tepa (X–Z)</span>
+                    <canvas id="canvas-mask-top" width="128" height="128" class="w-full aspect-square bg-black rounded-lg border border-slate-700"></canvas>
+                </div>
+            </div>
+
+            <!-- Boshqaruv paneli -->
+            <div class="glass p-3.5 rounded-2xl flex flex-col gap-3">
+                <!-- Fon ajratish usuli -->
+                <div class="grid grid-cols-2 gap-1.5 bg-slate-950/80 p-1 rounded-xl">
+                    <button id="mode-bg-auto" class="py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold transition">
+                        <i class="fa-solid fa-wand-magic-sparkles mr-1"></i> Avto Fon (Rang)
+                    </button>
+                    <button id="mode-bg-luma" class="py-1.5 rounded-lg text-slate-400 text-xs font-semibold transition">
+                        <i class="fa-solid fa-circle-half-stroke mr-1"></i> Yorugʻlik
+                    </button>
+                </div>
+
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span id="lbl-thresh">Fon farqi sezgirligi</span>
+                        <span id="val-thresh" class="font-bold text-sky-400">42</span>
+                    </div>
+                    <input type="range" id="slider-thresh" min="10" max="220" value="42" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="flex items-center gap-2 bg-slate-900/70 px-2.5 py-2 rounded-xl border border-slate-800 cursor-pointer text-xs">
+                        <input type="checkbox" id="check-autofit" checked class="w-4 h-4 rounded accent-sky-500">
+                        <span>Avto-markazlash</span>
+                    </label>
+                    <label class="flex items-center gap-2 bg-slate-900/70 px-2.5 py-2 rounded-xl border border-slate-800 cursor-pointer text-xs">
+                        <input type="checkbox" id="check-invert" class="w-4 h-4 rounded accent-sky-500">
+                        <span>Maskani teskari</span>
+                    </label>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <div class="flex justify-between text-[11px] mb-1">
+                            <span>3D Detallik</span>
+                            <span id="val-res" class="font-bold text-sky-400">48³</span>
+                        </div>
+                        <input type="range" id="slider-res" min="24" max="64" step="8" value="48" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-[11px] mb-1">
+                            <span>Silliqlash</span>
+                            <span id="val-smooth" class="font-bold text-emerald-400">2 marta</span>
+                        </div>
+                        <input type="range" id="slider-smooth" min="0" max="5" step="1" value="2" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex gap-2 mt-auto">
+                <button id="btn-back-to-1" class="w-1/3 py-3.5 bg-slate-800 hover:bg-slate-700 rounded-2xl font-semibold text-sm border border-slate-700 active:scale-95 transition">
+                    <i class="fa-solid fa-arrow-left mr-1"></i> Orqaga
+                </button>
+                <button id="btn-reconstruct" class="flex-1 py-3.5 bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white rounded-2xl font-bold text-sm shadow-lg shadow-sky-500/20 flex justify-center items-center gap-2 active:scale-95 transition">
+                    <i class="fa-solid fa-cubes"></i> 3D Modelni Qurish
+                </button>
+            </div>
+        </section>
+
+        <!-- ================= BOSQICH 3: 3D MODEL, AR & VR ================= -->
+        <section id="step-3" class="step-panel flex-col relative">
+            <div id="three-container" class="absolute inset-0 w-full h-full bg-slate-950"></div>
+
+            <!-- Rekonstruksiya yuklanish ekrani -->
+            <div id="reconstruct-loader" class="absolute inset-0 bg-slate-950/92 flex flex-col justify-center items-center z-30 hidden">
+                <div class="relative w-20 h-20 mb-4">
+                    <div class="absolute inset-0 rounded-full border-4 border-sky-500/20 border-t-sky-400 animate-spin"></div>
+                    <div class="absolute inset-3 rounded-full border-4 border-indigo-500/20 border-b-indigo-400 animate-spin" style="animation-direction: reverse; animation-duration: 1.4s;"></div>
+                    <i class="fa-solid fa-cube absolute inset-0 m-auto w-fit h-fit text-2xl text-sky-400"></i>
+                </div>
+                <h3 class="text-base font-bold text-white mb-1">3D Rekonstruksiya...</h3>
+                <p id="loader-status" class="text-xs text-slate-400">Space Carving bajarilmoqda</p>
+                <div class="w-52 bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
+                    <div id="loader-progress" class="bg-gradient-to-r from-sky-400 to-indigo-500 h-full w-0 transition-all duration-200"></div>
+                </div>
+            </div>
+
+            <!-- Yuqori chap 3D statistika paneli -->
+            <div class="absolute top-3 left-3 z-10 flex flex-col gap-2 pointer-events-none">
+                <div class="glass p-2.5 rounded-2xl pointer-events-auto text-[11px] flex flex-col gap-1 min-w-[148px]">
+                    <div class="text-emerald-400 font-bold flex items-center gap-1.5">
+                        <i class="fa-solid fa-circle-check"></i> Model Tayyor
+                    </div>
+                    <div class="flex justify-between gap-2 text-slate-300">
+                        <span>Uchlar:</span><b id="stat-verts" class="text-white">-</b>
+                    </div>
+                    <div class="flex justify-between gap-2 text-slate-300">
+                        <span>Uchburchaklar:</span><b id="stat-faces" class="text-white">-</b>
+                    </div>
+                    <div class="flex items-center justify-between gap-1 pt-1 border-t border-slate-700/60 mt-0.5">
+                        <span class="text-slate-400">Real boʻyi:</span>
+                        <div class="flex items-center gap-1">
+                            <input type="number" id="scale-cm" value="22" min="3" max="300" class="w-12 bg-slate-900 border border-slate-700 text-center rounded-md text-white text-[11px] py-0.5">
+                            <span class="text-slate-400">sm</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex gap-1.5 pointer-events-auto">
+                    <button id="btn-toggle-wire" class="glass hover:bg-slate-800 text-white px-2.5 py-2 rounded-xl text-xs flex items-center gap-1.5 active:scale-95 transition">
+                        <i class="fa-solid fa-border-all text-sky-400"></i> Toʻr
+                    </button>
+                    <button id="btn-toggle-auto" class="glass hover:bg-slate-800 text-white px-2.5 py-2 rounded-xl text-xs flex items-center gap-1.5 active:scale-95 transition">
+                        <i class="fa-solid fa-rotate text-emerald-400"></i> Aylanish
+                    </button>
+                </div>
+            </div>
+
+            <!-- Yuqori o'ng tahrirga qaytish -->
+            <button id="btn-back-to-edit" class="absolute top-3 right-3 z-10 glass hover:bg-slate-800 text-slate-200 px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition">
+                <i class="fa-solid fa-sliders text-sky-400"></i> Siluet
+            </button>
+
+            <!-- Pastki AR / VR va Eksport paneli -->
+            <div class="absolute bottom-3 left-3 right-3 z-10 flex flex-col gap-2 safe-bottom max-w-xl mx-auto">
+                <!-- AR & VR Asosiy Tugmalar -->
+                <div class="grid grid-cols-2 gap-2">
+                    <button id="btn-start-ar" class="py-3.5 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-600 hover:brightness-110 text-white rounded-2xl font-bold text-sm shadow-xl shadow-sky-500/25 flex justify-center items-center gap-2 active:scale-95 transition">
+                        <i class="fa-solid fa-street-view text-base"></i> AR KOʻRISH
+                    </button>
+                    <button id="btn-start-vr" class="py-3.5 bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:brightness-110 text-white rounded-2xl font-bold text-sm shadow-xl shadow-purple-500/25 flex justify-center items-center gap-2 active:scale-95 transition">
+                        <i class="fa-solid fa-vr-cardboard text-base"></i> VR KOʻRISH
+                    </button>
+                </div>
+
+                <!-- Eksport tugmalari -->
+                <div class="grid grid-cols-3 gap-1.5">
+                    <button id="btn-export-glb" class="glass hover:bg-slate-800 text-slate-200 py-2.5 rounded-xl text-xs font-semibold flex justify-center items-center gap-1.5 active:scale-95 transition">
+                        <i class="fa-solid fa-download text-sky-400"></i> .GLB
+                    </button>
+                    <button id="btn-export-obj" class="glass hover:bg-slate-800 text-slate-200 py-2.5 rounded-xl text-xs font-semibold flex justify-center items-center gap-1.5 active:scale-95 transition">
+                        <i class="fa-solid fa-download text-amber-400"></i> .OBJ
+                    </button>
+                    <button id="btn-export-stl" class="glass hover:bg-slate-800 text-slate-200 py-2.5 rounded-xl text-xs font-semibold flex justify-center items-center gap-1.5 active:scale-95 transition">
+                        <i class="fa-solid fa-download text-emerald-400"></i> .STL
+                    </button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- KUCHAYTIRILGAN AR EKRAN QOPLAMASI (WEBXR ARCORE + UNIVERSAL CAMERA AR) -->
+    <!-- ===================================================================== -->
+    <div id="ar-view-container" class="fixed inset-0 z-50 bg-black hidden">
+        <!-- Jonli orqa kamera videosi (Universal AR) -->
+        <video id="ar-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover"></video>
+        <!-- Shaffof WebGL AR sahnasi -->
+        <div id="ar-canvas-container" class="absolute inset-0 w-full h-full"></div>
+
+        <!-- AR HUD & Boshqaruv -->
+        <div id="ar-overlay" class="absolute inset-0 z-10 flex flex-col justify-between p-3.5 safe-top safe-bottom">
+            <!-- Yuqori qator: Status + WebXR almashtirgich + Yopish -->
+            <div class="flex justify-between items-start gap-2">
+                <div class="glass px-3 py-2 rounded-2xl flex flex-col gap-0.5 max-w-[75%]">
+                    <div class="flex items-center gap-2">
+                        <span id="ar-status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                        <span id="ar-mode-tag" class="text-xs font-bold text-white">Universal AR (Kamera)</span>
+                    </div>
+                    <p id="ar-diag-text" class="text-[10px] text-slate-300 leading-tight">Kamera ulanmoqda...</p>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                    <button id="btn-ar-webxr" class="hidden px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-[11px] font-bold shadow-lg flex items-center gap-1 active:scale-95 transition">
+                        <i class="fa-solid fa-cube"></i> ARCore
+                    </button>
+                    <button id="btn-close-ar" class="bg-rose-600 hover:bg-rose-500 text-white w-10 h-10 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition">
+                        <i class="fa-solid fa-xmark text-base"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Markaziy ko'rsatma -->
+            <div id="ar-hint-pill" class="self-center glass px-4 py-2 rounded-full text-[11px] text-sky-200 text-center max-w-[90%]">
+                <i class="fa-solid fa-hand-pointer text-sky-400 mr-1"></i>
+                <span id="ar-instruction">1 barmoq: surish / aylantirish • 2 barmoq: kattalashtirish</span>
+            </div>
+
+            <!-- Pastki AR boshqaruv paneli -->
+            <div class="flex flex-col gap-2 w-full max-w-md self-center">
+                <!-- Rejim va amallar tugmalari -->
+                <div class="grid grid-cols-4 gap-1.5">
+                    <button id="btn-ar-touch-mode" class="glass py-2 px-1 rounded-xl text-[10px] font-semibold text-white flex flex-col items-center gap-1 active:scale-95 transition">
+                        <i class="fa-solid fa-arrows-up-down-left-right text-sky-400 text-sm"></i>
+                        <span id="lbl-ar-touch-mode">Surish</span>
+                    </button>
+                    <button id="btn-ar-gyro" class="glass py-2 px-1 rounded-xl text-[10px] font-semibold text-white flex flex-col items-center gap-1 active:scale-95 transition">
+                        <i class="fa-solid fa-compass text-emerald-400 text-sm"></i>
+                        <span id="lbl-ar-gyro">Giro: Yoq</span>
+                    </button>
+                    <button id="btn-ar-recenter" class="glass py-2 px-1 rounded-xl text-[10px] font-semibold text-white flex flex-col items-center gap-1 active:scale-95 transition">
+                        <i class="fa-solid fa-crosshairs text-amber-400 text-sm"></i>
+                        <span>Markaz</span>
+                    </button>
+                    <button id="btn-ar-snapshot" class="bg-sky-600/90 hover:bg-sky-500 py-2 px-1 rounded-xl text-[10px] font-bold text-white flex flex-col items-center gap-1 shadow-lg active:scale-95 transition">
+                        <i class="fa-solid fa-camera text-sm"></i>
+                        <span>AR Rasm</span>
+                    </button>
+                </div>
+
+                <!-- O'lcham va Masofa slayderlari -->
+                <div class="glass p-2.5 rounded-2xl grid grid-cols-2 gap-3 interactive-ui">
+                    <div>
+                        <div class="flex justify-between text-[10px] text-slate-300 mb-1">
+                            <span>Oʻlcham</span>
+                            <span id="ar-scale-val" class="font-bold text-sky-400">100%</span>
+                        </div>
+                        <input type="range" id="ar-scale-slider" min="20" max="300" value="100" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-[10px] text-slate-300 mb-1">
+                            <span>Masofa</span>
+                            <span id="ar-dist-val" class="font-bold text-emerald-400">0.8 m</span>
+                        </div>
+                        <input type="range" id="ar-dist-slider" min="35" max="250" value="80" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- VR EKRAN QOPLAMASI (360° GALEREYA + CARDBOARD STEREO + GAMEPAD)        -->
+    <!-- ===================================================================== -->
+    <div id="vr-view-container" class="fixed inset-0 z-50 bg-slate-950 hidden">
+        <div id="vr-canvas-container" class="absolute inset-0 w-full h-full"></div>
+        <div id="vr-stereo-divider" class="hidden"></div>
+
+        <!-- Yuqori VR boshqaruv -->
+        <div class="absolute top-3 left-3 right-3 z-20 flex justify-between items-center gap-2 safe-top pointer-events-none">
+            <div class="glass px-3 py-2 rounded-2xl pointer-events-auto flex items-center gap-2">
+                <i class="fa-solid fa-vr-cardboard text-purple-400"></i>
+                <div>
+                    <div id="vr-mode-title" class="text-xs font-bold text-white leading-tight">VR Galereya</div>
+                    <div id="vr-gamepad-status" class="text-[10px] text-slate-400 leading-tight">360° koʻrish</div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 pointer-events-auto">
+                <button id="btn-vr-stereo" class="glass hover:bg-purple-600/80 text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 active:scale-95 transition">
+                    <i class="fa-solid fa-glasses text-purple-300"></i> Stereo (VR)
+                </button>
+                <button id="btn-vr-gyro" class="glass hover:bg-slate-800 text-white px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1 active:scale-95 transition">
+                    <i class="fa-solid fa-compass text-emerald-400"></i>
+                </button>
+                <button id="btn-close-vr" class="bg-rose-600 hover:bg-rose-500 text-white w-10 h-10 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- Pastki VR izoh -->
+        <div class="absolute bottom-3 left-3 right-3 z-20 flex justify-center safe-bottom pointer-events-none">
+            <div class="glass px-4 py-2 rounded-full text-[11px] text-slate-300 text-center">
+                Barmoq bilan aylantiring • VR koʻzoynak uchun <b>Stereo (VR)</b> bosing • Bluetooth pult qoʻllanadi
+            </div>
+        </div>
+    </div>
+
+    <!-- XABARNOMA TOAST -->
+    <div id="toast-box" class="fixed top-16 left-1/2 -translate-x-1/2 z-[70] hidden glass px-4 py-2.5 rounded-2xl text-xs font-semibold text-white shadow-2xl border-sky-500/40 max-w-[90%] text-center"></div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+        import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
+        import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+
+        // ============================================================
+        // YORDAMCHI FUNKSIYALAR & HOLAT (STATE)
+        // ============================================================
+        const MASK_SIZE = 128;
+        const images = { front: null, side: null, top: null };
+        const masks = { front: null, side: null, top: null };     // Uint8Array (0 or 1)
+        const colorMaps = { front: null, side: null, top: null }; // Uint8ClampedArray (RGBA 128x128 aligned)
+
+        let bgMode = 'auto'; // 'auto' | 'luma'
+        let modelMesh = null;
+        let modelBaseUnitScale = 1; // 1.0 unit = model height before real-cm scale
+        let viewerScene = null, viewerCamera = null, viewerRenderer = null, viewerControls = null;
+        let viewerAnimId = null;
+        let autoRotate = true;
+        let webXRArSupported = false;
+
+        function showToast(msg, duration = 2600) {
+            const box = document.getElementById('toast-box');
+            box.textContent = msg;
+            box.classList.remove('hidden');
+            clearTimeout(showToast._timer);
+            showToast._timer = setTimeout(() => box.classList.add('hidden'), duration);
+        }
+
+        // HTTPS va WebXR tekshiruvi
+        (async function checkEnvironment() {
+            const isSecure = window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+            if (!isSecure) {
+                document.getElementById('https-warning').classList.remove('hidden');
+            }
+            if (navigator.xr && navigator.xr.isSessionSupported) {
+                try {
+                    webXRArSupported = await navigator.xr.isSessionSupported('immersive-ar');
+                } catch {
+                    webXRArSupported = false;
+                }
+            }
+            const statusEl = document.getElementById('header-env-status');
+            statusEl.textContent = webXRArSupported
+                ? 'WebXR ARCore + Universal AR tayyor'
+                : 'Universal AR + VR tayyor';
+        })();
+
+        // ============================================================
+        // BOSQICH NAVIGATSIYASI
+        // ============================================================
+        function showStep(stepNum) {
+            [1, 2, 3].forEach(n => {
+                document.getElementById(`step-${n}`).classList.toggle('active', n === stepNum);
+                const badge = document.getElementById(`badge-step-${n}`);
+                badge.className = n === stepNum
+                    ? 'px-2.5 py-1 rounded-lg bg-sky-600 text-white font-semibold transition'
+                    : 'px-2.5 py-1 rounded-lg text-slate-400 font-medium transition';
+            });
+            if (stepNum === 3 && viewerRenderer) {
+                resizeViewer();
+            }
+        }
+
+        document.getElementById('badge-step-1').addEventListener('click', () => showStep(1));
+        document.getElementById('badge-step-2').addEventListener('click', () => {
+            if (images.front && images.side && images.top) {
+                generateAllMasks();
+                showStep(2);
+            } else {
+                showToast('Avval 3 ta rasmni yuklang yoki Demo tanlang');
+            }
+        });
+        document.getElementById('badge-step-3').addEventListener('click', () => {
+            if (modelMesh) showStep(3);
+            else showToast('Avval 3D modelni yarating');
+        });
+
+        // ============================================================
+        // 1-BOSQICH: RASMLARNI YUKLASH VA DEMO GENERATOR
+        // ============================================================
+        function setSlotImage(type, srcUrl) {
+            const imgEl = document.getElementById(`img-${type}`);
+            const placeholder = document.getElementById(`placeholder-${type}`);
+            const slot = document.getElementById(`slot-${type}`);
+            const status = document.getElementById(`status-${type}`);
+
+            const imageObj = new Image();
+            imageObj.crossOrigin = 'anonymous';
+            imageObj.onload = () => {
+                images[type] = imageObj;
+                imgEl.src = srcUrl;
+                imgEl.classList.remove('hidden');
+                placeholder.classList.add('hidden');
+                slot.classList.add('loaded');
+                status.textContent = 'Tayyor ✓';
+                status.className = 'text-[10px] text-emerald-400 font-semibold';
+                checkStep1Ready();
+            };
+            imageObj.onerror = () => {
+                showToast(`${type} tasvirini oʻqishda xatolik yuz berdi`);
+            };
+            imageObj.src = srcUrl;
+        }
+
+        ['front', 'side', 'top'].forEach(type => {
+            const camInput = document.getElementById(`input-cam-${type}`);
+            const galInput = document.getElementById(`input-gal-${type}`);
+            const handleFile = (e) => {
+                const file = e.target.files && e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => setSlotImage(type, ev.target.result);
+                reader.readAsDataURL(file);
+                e.target.value = '';
+            };
+            camInput.addEventListener('change', handleFile);
+            galInput.addEventListener('change', handleFile);
+        });
+
+        document.querySelectorAll('.btn-cam').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.getElementById(`input-cam-${btn.dataset.cam}`).click();
+            });
+        });
+        document.querySelectorAll('.btn-gal').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.getElementById(`input-gal-${btn.dataset.gal}`).click();
+            });
+        });
+
+        function checkStep1Ready() {
+            const btn = document.getElementById('btn-to-step-2');
+            const ready = Boolean(images.front && images.side && images.top);
+            btn.disabled = !ready;
+            btn.className = ready
+                ? 'mt-auto w-full py-3.5 bg-gradient-to-r from-sky-500 to-indigo-600 hover:brightness-110 text-white rounded-2xl font-bold text-sm shadow-lg shadow-sky-500/20 flex justify-center items-center gap-2 cursor-pointer active:scale-95 transition'
+                : 'mt-auto w-full py-3.5 bg-slate-800 text-slate-500 rounded-2xl font-bold text-sm shadow-lg flex justify-center items-center gap-2 cursor-not-allowed transition';
+        }
+
+        // 100% Oflayn, aniq ortografik 3-tomonli Demo generator (CORS xatosiz!)
+        function createDemoViews(kind) {
+            const makeCanvas = (drawFn) => {
+                const c = document.createElement('canvas');
+                c.width = 256; c.height = 256;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, 256, 256);
+                drawFn(ctx);
+                return c.toDataURL('image/png');
+            };
+
+            if (kind === 'mug') {
+                // Keramik ko'k krujka (tilla chiziq + tutqich)
+                const front = makeCanvas(ctx => {
+                    // Tutqich (o'ng tomonda)
+                    ctx.strokeStyle = '#1d4ed8';
+                    ctx.lineWidth = 18;
+                    ctx.beginPath();
+                    ctx.arc(178, 134, 34, -Math.PI * 0.45, Math.PI * 0.45);
+                    ctx.stroke();
+                    // Tana
+                    const grad = ctx.createLinearGradient(72, 0, 176, 0);
+                    grad.addColorStop(0, '#1e3a8a');
+                    grad.addColorStop(0.45, '#2563eb');
+                    grad.addColorStop(0.85, '#3b82f6');
+                    grad.addColorStop(1, '#1e40af');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.roundRect(72, 62, 104, 146, [12, 12, 22, 22]);
+                    ctx.fill();
+                    // Tilla hoshiya
+                    ctx.fillStyle = '#f59e0b';
+                    ctx.fillRect(72, 76, 104, 12);
+                    ctx.fillRect(74, 178, 100, 8);
+                    // Markaziy emblem
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.beginPath();
+                    ctx.arc(124, 134, 18, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+
+                const side = makeCanvas(ctx => {
+                    // Yon tomondan silindr + markazda tutqich proyeksiyasi
+                    const grad = ctx.createLinearGradient(76, 0, 180, 0);
+                    grad.addColorStop(0, '#1e3a8a');
+                    grad.addColorStop(0.5, '#3b82f6');
+                    grad.addColorStop(1, '#1e3a8a');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.roundRect(76, 62, 104, 146, [12, 12, 22, 22]);
+                    ctx.fill();
+                    ctx.fillStyle = '#f59e0b';
+                    ctx.fillRect(76, 76, 104, 12);
+                    ctx.fillRect(78, 178, 100, 8);
+                });
+
+                const top = makeCanvas(ctx => {
+                    // Tutqich proyeksiyasi o'ngda
+                    ctx.fillStyle = '#1d4ed8';
+                    ctx.beginPath();
+                    ctx.roundRect(162, 114, 52, 28, 12);
+                    ctx.fill();
+                    // Ustki aylana
+                    ctx.fillStyle = '#2563eb';
+                    ctx.beginPath();
+                    ctx.arc(124, 128, 54, 0, Math.PI * 2);
+                    ctx.fill();
+                    // Tilla halqa
+                    ctx.strokeStyle = '#f59e0b';
+                    ctx.lineWidth = 7;
+                    ctx.beginPath();
+                    ctx.arc(124, 128, 48, 0, Math.PI * 2);
+                    ctx.stroke();
+                    // Ichki kofe rangi
+                    ctx.fillStyle = '#78350f';
+                    ctx.beginPath();
+                    ctx.arc(124, 128, 38, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+                return { front, side, top };
+            }
+
+            // Raketa (qizil-oq kosmik kema)
+            const drawRocketSide = (ctx, accentColor) => {
+                // Qanotlar
+                ctx.fillStyle = '#dc2626';
+                ctx.beginPath();
+                ctx.moveTo(92, 148); ctx.lineTo(54, 212); ctx.lineTo(98, 200);
+                ctx.closePath(); ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(164, 148); ctx.lineTo(202, 212); ctx.lineTo(158, 200);
+                ctx.closePath(); ctx.fill();
+                // Dvigatel soplosi
+                ctx.fillStyle = '#334155';
+                ctx.fillRect(108, 198, 40, 22);
+                // Korpus
+                const grad = ctx.createLinearGradient(88, 0, 168, 0);
+                grad.addColorStop(0, '#cbd5e1');
+                grad.addColorStop(0.5, '#e2e8f0');
+                grad.addColorStop(1, '#94a3b8');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.moveTo(128, 30);
+                ctx.quadraticCurveTo(168, 84, 162, 198);
+                ctx.lineTo(94, 198);
+                ctx.quadraticCurveTo(88, 84, 128, 30);
+                ctx.closePath();
+                ctx.fill();
+                // Qizil burun konusi
+                ctx.fillStyle = '#dc2626';
+                ctx.beginPath();
+                ctx.moveTo(128, 30);
+                ctx.quadraticCurveTo(154, 62, 156, 86);
+                ctx.lineTo(100, 86);
+                ctx.quadraticCurveTo(102, 62, 128, 30);
+                ctx.closePath();
+                ctx.fill();
+                // Illyuminator
+                ctx.fillStyle = '#0284c7';
+                ctx.beginPath();
+                ctx.arc(128, 126, 17, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = accentColor;
+                ctx.lineWidth = 4;
+                ctx.stroke();
+            };
+
+            const front = makeCanvas(ctx => drawRocketSide(ctx, '#f59e0b'));
+            const side = makeCanvas(ctx => drawRocketSide(ctx, '#38bdf8'));
+            const top = makeCanvas(ctx => {
+                // 4 ta qanot krest shaklida
+                ctx.fillStyle = '#dc2626';
+                ctx.fillRect(54, 118, 148, 20);
+                ctx.fillRect(118, 54, 20, 148);
+                // Korpus aylanasi
+                ctx.fillStyle = '#cbd5e1';
+                ctx.beginPath();
+                ctx.arc(128, 128, 38, 0, Math.PI * 2);
+                ctx.fill();
+                // Qizil uch
+                ctx.fillStyle = '#dc2626';
+                ctx.beginPath();
+                ctx.arc(128, 128, 22, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            return { front, side, top };
+        }
+
+        document.getElementById('btn-demo-mug').addEventListener('click', () => {
+            const views = createDemoViews('mug');
+            setSlotImage('front', views.front);
+            setSlotImage('side', views.side);
+            setSlotImage('top', views.top);
+            showToast('3 tomonli Krujka namunasi yuklandi!');
+        });
+
+        document.getElementById('btn-demo-rocket').addEventListener('click', () => {
+            const views = createDemoViews('rocket');
+            setSlotImage('front', views.front);
+            setSlotImage('side', views.side);
+            setSlotImage('top', views.top);
+            showToast('3 tomonli Raketa namunasi yuklandi!');
+        });
+
+        document.getElementById('btn-to-step-2').addEventListener('click', () => {
+            if (!images.front || !images.side || !images.top) return;
+            generateAllMasks();
+            showStep(2);
+        });
+
+        // ============================================================
+        // 2-BOSQICH: AQLLI SILUET AJARATISH + AVTO-MARKAZLASH
+        // ============================================================
+        const sliderThresh = document.getElementById('slider-thresh');
+        const valThresh = document.getElementById('val-thresh');
+        const checkInvert = document.getElementById('check-invert');
+        const checkAutofit = document.getElementById('check-autofit');
+        const sliderRes = document.getElementById('slider-res');
+        const valRes = document.getElementById('val-res');
+        const sliderSmooth = document.getElementById('slider-smooth');
+        const valSmooth = document.getElementById('val-smooth');
+
+        function setBgMode(mode) {
+            bgMode = mode;
+            const autoBtn = document.getElementById('mode-bg-auto');
+            const lumaBtn = document.getElementById('mode-bg-luma');
+            const lbl = document.getElementById('lbl-thresh');
+
+            if (mode === 'auto') {
+                autoBtn.className = 'py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold transition';
+                lumaBtn.className = 'py-1.5 rounded-lg text-slate-400 text-xs font-semibold transition';
+                lbl.textContent = 'Fon rangidan farq sezgirligi';
+                sliderThresh.value = 42;
+            } else {
+                lumaBtn.className = 'py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold transition';
+                autoBtn.className = 'py-1.5 rounded-lg text-slate-400 text-xs font-semibold transition';
+                lbl.textContent = 'Yorugʻlik chegarasi (Threshold)';
+                sliderThresh.value = 185;
+            }
+            valThresh.textContent = sliderThresh.value;
+            generateAllMasks();
+        }
+
+        document.getElementById('mode-bg-auto').addEventListener('click', () => setBgMode('auto'));
+        document.getElementById('mode-bg-luma').addEventListener('click', () => setBgMode('luma'));
+        document.getElementById('btn-back-to-1').addEventListener('click', () => showStep(1));
+        document.getElementById('btn-back-to-edit').addEventListener('click', () => showStep(2));
+
+        sliderThresh.addEventListener('input', () => {
+            valThresh.textContent = sliderThresh.value;
+            generateAllMasks();
+        });
+        checkInvert.addEventListener('change', generateAllMasks);
+        checkAutofit.addEventListener('change', generateAllMasks);
+        sliderRes.addEventListener('input', () => { valRes.textContent = `${sliderRes.value}³`; });
+        sliderSmooth.addEventListener('input', () => {
+            valSmooth.textContent = sliderSmooth.value === '0' ? 'Yoʻq' : `${sliderSmooth.value} marta`;
+        });
+
+        function extractSingleMask(type) {
+            const img = images[type];
+            const S = MASK_SIZE;
+            const tempC = document.createElement('canvas');
+            tempC.width = S; tempC.height = S;
+            const tCtx = tempC.getContext('2d', { willReadFrequently: true });
+
+            // Rasmni kvadrat ichiga nisbatni saqlab (letterbox) chizish
+            const scale = Math.min(S / img.naturalWidth, S / img.naturalHeight);
+            const dw = img.naturalWidth * scale;
+            const dh = img.naturalHeight * scale;
+            const dx = (S - dw) / 2;
+            const dy = (S - dh) / 2;
+
+            // Fon rangini chekka piksel bilan to'ldirish
+            tCtx.fillStyle = '#ffffff';
+            tCtx.fillRect(0, 0, S, S);
+            tCtx.drawImage(img, dx, dy, dw, dh);
+
+            const raw = tCtx.getImageData(0, 0, S, S).data;
+
+            // 4 ta burchakdan fonning o'rtacha RGB rangini aniqlash
+            const samplePts = [
+                [Math.max(2, Math.floor(dx + 2)), Math.max(2, Math.floor(dy + 2))],
+                [Math.min(S - 3, Math.floor(dx + dw - 3)), Math.max(2, Math.floor(dy + 2))],
+                [Math.max(2, Math.floor(dx + 2)), Math.min(S - 3, Math.floor(dy + dh - 3))],
+                [Math.min(S - 3, Math.floor(dx + dw - 3)), Math.min(S - 3, Math.floor(dy + dh - 3))]
+            ];
+            let bgR = 0, bgG = 0, bgB = 0;
+            for (const [sx, sy] of samplePts) {
+                const p = (sy * S + sx) * 4;
+                bgR += raw[p]; bgG += raw[p + 1]; bgB += raw[p + 2];
+            }
+            bgR /= 4; bgG /= 4; bgB /= 4;
+
+            const thresh = parseInt(sliderThresh.value, 10);
+            const invert = checkInvert.checked;
+            const rawMask = new Uint8Array(S * S);
+
+            let minX = S, minY = S, maxX = -1, maxY = -1;
+            let count = 0;
+
+            for (let y = 0; y < S; y++) {
+                for (let x = 0; x < S; x++) {
+                    const p = (y * S + x) * 4;
+                    const r = raw[p], g = raw[p + 1], b = raw[p + 2];
+                    let fg = false;
+                    if (bgMode === 'auto') {
+                        const dist = Math.hypot(r - bgR, g - bgG, b - bgB);
+                        fg = dist > thresh;
+                    } else {
+                        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                        fg = luma < thresh;
+                    }
+                    if (invert) fg = !fg;
+                    if (fg) {
+                        rawMask[y * S + x] = 1;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                        count++;
+                    }
+                }
+            }
+
+            // Yakuniy tekislangan maska va rang xaritasi
+            const finalMask = new Uint8Array(S * S);
+            const finalColors = new Uint8ClampedArray(S * S * 4);
+
+            if (checkAutofit.checked && count > 20 && maxX > minX && maxY > minY) {
+                const bw = maxX - minX + 1;
+                const bh = maxY - minY + 1;
+                const pad = 10; // 10 px xavfsiz chet
+                const targetSize = S - pad * 2;
+                const fitScale = targetSize / Math.max(bw, bh);
+                const offX = (S - bw * fitScale) / 2;
+                const offY = (S - bh * fitScale) / 2;
+
+                for (let y = 0; y < S; y++) {
+                    const srcY = Math.round((y - offY) / fitScale + minY);
+                    if (srcY < 0 || srcY >= S) continue;
+                    for (let x = 0; x < S; x++) {
+                        const srcX = Math.round((x - offX) / fitScale + minX);
+                        if (srcX < 0 || srcX >= S) continue;
+                        const sIdx = srcY * S + srcX;
+                        const dIdx = y * S + x;
+                        finalMask[dIdx] = rawMask[sIdx];
+                        finalColors[dIdx * 4] = raw[sIdx * 4];
+                        finalColors[dIdx * 4 + 1] = raw[sIdx * 4 + 1];
+                        finalColors[dIdx * 4 + 2] = raw[sIdx * 4 + 2];
+                        finalColors[dIdx * 4 + 3] = 255;
+                    }
+                }
+            } else {
+                finalMask.set(rawMask);
+                finalColors.set(raw);
+            }
+
+            masks[type] = finalMask;
+            colorMaps[type] = finalColors;
+
+            // Preview canvasga chizish (siluet + nozik rangli overlay)
+            const previewCanvas = document.getElementById(`canvas-mask-${type}`);
+            const pCtx = previewCanvas.getContext('2d');
+            const out = pCtx.createImageData(S, S);
+            for (let i = 0; i < S * S; i++) {
+                if (finalMask[i]) {
+                    // Oq kontur va biroz asl rang ko'rinsin
+                    out.data[i * 4] = Math.round(finalColors[i * 4] * 0.45 + 255 * 0.55);
+                    out.data[i * 4 + 1] = Math.round(finalColors[i * 4 + 1] * 0.45 + 255 * 0.55);
+                    out.data[i * 4 + 2] = Math.round(finalColors[i * 4 + 2] * 0.45 + 255 * 0.55);
+                    out.data[i * 4 + 3] = 255;
+                } else {
+                    out.data[i * 4] = 8;
+                    out.data[i * 4 + 1] = 14;
+                    out.data[i * 4 + 2] = 26;
+                    out.data[i * 4 + 3] = 255;
+                }
+            }
+            pCtx.putImageData(out, 0, 0);
+            return count / (S * S);
+        }
+
+        function generateAllMasks() {
+            if (!images.front || !images.side || !images.top) return;
+            const c1 = extractSingleMask('front');
+            const c2 = extractSingleMask('side');
+            const c3 = extractSingleMask('top');
+            const avg = Math.round(((c1 + c2 + c3) / 3) * 100);
+            const info = document.getElementById('mask-coverage-info');
+            if (avg < 3) {
+                info.textContent = 'Jism topilmadi — sezgirlikni pasaytiring';
+                info.className = 'text-[11px] text-rose-400 font-semibold';
+            } else if (avg > 85) {
+                info.textContent = 'Fon aralashgan — sezgirlikni oshiring';
+                info.className = 'text-[11px] text-amber-400 font-semibold';
+            } else {
+                info.textContent = `Siluet qamrovi: ${avg}% ✓`;
+                info.className = 'text-[11px] text-emerald-400 font-semibold';
+            }
+        }
+
+        // ============================================================
+        // 3-BOSQICH: SPACE CARVING + REAL RGB PROYEKSIYA + SILLIQLASH
+        // ============================================================
+        document.getElementById('btn-reconstruct').addEventListener('click', () => {
+            showStep(3);
+            const loader = document.getElementById('reconstruct-loader');
+            const bar = document.getElementById('loader-progress');
+            const status = document.getElementById('loader-status');
+            loader.classList.remove('hidden');
+            bar.style.width = '12%';
+            status.textContent = '3 tomonli siluetlar kesishmasi hisoblanmoqda...';
+
+            setTimeout(() => {
+                const N = parseInt(sliderRes.value, 10);
+                const smoothPasses = parseInt(sliderSmooth.value, 10);
+                const grid = performSpaceCarving(N);
+
+                bar.style.width = '50%';
+                status.textContent = '3D yuza (Mesh) va real ranglar proyeksiyalanmoqda...';
+
+                setTimeout(() => {
+                    const result = buildColoredSmoothedMesh(grid, N, smoothPasses);
+                    if (!result) {
+                        loader.classList.add('hidden');
+                        showToast('3 ta tasvir kesishmasi boʻsh chiqdi! Siluet sezgirligini sozlang.', 4000);
+                        showStep(2);
+                        return;
+                    }
+                    bar.style.width = '90%';
+                    status.textContent = '3D sahna tayyorlanmoqda...';
+
+                    setTimeout(() => {
+                        setupViewerScene(result.geometry, result.vertCount, result.faceCount);
+                        bar.style.width = '100%';
+                        loader.classList.add('hidden');
+                    }, 80);
+                }, 60);
+            }, 60);
+        });
+
+        function sampleMask(maskArr, u, v) {
+            const x = Math.max(0, Math.min(MASK_SIZE - 1, Math.floor(u * MASK_SIZE)));
+            const y = Math.max(0, Math.min(MASK_SIZE - 1, Math.floor(v * MASK_SIZE)));
+            return maskArr[y * MASK_SIZE + x] === 1;
+        }
+
+        function sampleColor(colorArr, u, v) {
+            const x = Math.max(0, Math.min(MASK_SIZE - 1, Math.floor(u * MASK_SIZE)));
+            const y = Math.max(0, Math.min(MASK_SIZE - 1, Math.floor(v * MASK_SIZE)));
+            const idx = (y * MASK_SIZE + x) * 4;
+            return [colorArr[idx] / 255, colorArr[idx + 1] / 255, colorArr[idx + 2] / 255];
+        }
+
+        function performSpaceCarving(N) {
+            const grid = new Uint8Array(N * N * N);
+            for (let z = 0; z < N; z++) {
+                const uSide = (z + 0.5) / N;
+                const vTop = (z + 0.5) / N;
+                for (let y = 0; y < N; y++) {
+                    const vFront = 1.0 - (y + 0.5) / N;
+                    const vSide = vFront;
+                    for (let x = 0; x < N; x++) {
+                        const uFront = (x + 0.5) / N;
+                        const uTop = uFront;
+                        if (
+                            sampleMask(masks.front, uFront, vFront) &&
+                            sampleMask(masks.side, uSide, vSide) &&
+                            sampleMask(masks.top, uTop, vTop)
+                        ) {
+                            grid[x + y * N + z * N * N] = 1;
+                        }
+                    }
+                }
+            }
+            return grid;
+        }
+
+        // Indekslangan va silliqlanuvchi mesh (shared vertices -> Laplacian smoothing!)
+        function buildColoredSmoothedMesh(grid, N, smoothPasses) {
+            const stride = N + 1;
+            const vertexMap = new Map();
+            const positions = [];
+            const colorSums = [];
+            const colorCounts = [];
+            const indices = [];
+
+            const half = N / 2;
+            const voxelSize = 1.0 / N;
+
+            function getOrAddVertex(gx, gy, gz, rgb) {
+                const key = gx + gy * stride + gz * stride * stride;
+                let idx = vertexMap.get(key);
+                if (idx === undefined) {
+                    idx = positions.length / 3;
+                    vertexMap.set(key, idx);
+                    positions.push((gx - half) * voxelSize, (gy - half) * voxelSize, (gz - half) * voxelSize);
+                    colorSums.push(rgb[0], rgb[1], rgb[2]);
+                    colorCounts.push(1);
+                } else {
+                    colorSums[idx * 3] += rgb[0];
+                    colorSums[idx * 3 + 1] += rgb[1];
+                    colorSums[idx * 3 + 2] += rgb[2];
+                    colorCounts[idx] += 1;
+                }
+                return idx;
+            }
+
+            for (let z = 0; z < N; z++) {
+                const uSide = (z + 0.5) / N;
+                const vTop = (z + 0.5) / N;
+                for (let y = 0; y < N; y++) {
+                    const vFront = 1.0 - (y + 0.5) / N;
+                    const vSide = vFront;
+                    for (let x = 0; x < N; x++) {
+                        if (!grid[x + y * N + z * N * N]) continue;
+                        const uFront = (x + 0.5) / N;
+                        const uTop = uFront;
+
+                        const faces = [
+                            // +Z (Front)
+                            { cond: z === N - 1 || !grid[x + y * N + (z + 1) * N * N],
+                              pts: [[x, y, z + 1], [x + 1, y, z + 1], [x + 1, y + 1, z + 1], [x, y + 1, z + 1]],
+                              rgb: sampleColor(colorMaps.front, uFront, vFront) },
+                            // -Z (Back -> mirrored front)
+                            { cond: z === 0 || !grid[x + y * N + (z - 1) * N * N],
+                              pts: [[x + 1, y, z], [x, y, z], [x, y + 1, z], [x + 1, y + 1, z]],
+                              rgb: sampleColor(colorMaps.front, uFront, vFront) },
+                            // +X (Right Side)
+                            { cond: x === N - 1 || !grid[(x + 1) + y * N + z * N * N],
+                              pts: [[x + 1, y, z + 1], [x + 1, y, z], [x + 1, y + 1, z], [x + 1, y + 1, z + 1]],
+                              rgb: sampleColor(colorMaps.side, uSide, vSide) },
+                            // -X (Left Side)
+                            { cond: x === 0 || !grid[(x - 1) + y * N + z * N * N],
+                              pts: [[x, y, z], [x, y, z + 1], [x, y + 1, z + 1], [x, y + 1, z]],
+                              rgb: sampleColor(colorMaps.side, uSide, vSide) },
+                            // +Y (Top)
+                            { cond: y === N - 1 || !grid[x + (y + 1) * N + z * N * N],
+                              pts: [[x, y + 1, z + 1], [x + 1, y + 1, z + 1], [x + 1, y + 1, z], [x, y + 1, z]],
+                              rgb: sampleColor(colorMaps.top, uTop, vTop) },
+                            // -Y (Bottom)
+                            { cond: y === 0 || !grid[x + (y - 1) * N + z * N * N],
+                              pts: [[x, y, z], [x + 1, y, z], [x + 1, y, z + 1], [x, y, z + 1]],
+                              rgb: sampleColor(colorMaps.top, uTop, vTop) }
+                        ];
+
+                        for (const f of faces) {
+                            if (!f.cond) continue;
+                            const a = getOrAddVertex(f.pts[0][0], f.pts[0][1], f.pts[0][2], f.rgb);
+                            const b = getOrAddVertex(f.pts[1][0], f.pts[1][1], f.pts[1][2], f.rgb);
+                            const c = getOrAddVertex(f.pts[2][0], f.pts[2][1], f.pts[2][2], f.rgb);
+                            const d = getOrAddVertex(f.pts[3][0], f.pts[3][1], f.pts[3][2], f.rgb);
+                            indices.push(a, b, c, a, c, d);
+                        }
+                    }
+                }
+            }
+
+            const vCount = positions.length / 3;
+            if (vCount === 0) return null;
+
+            const posArr = new Float32Array(positions);
+            const colArr = new Float32Array(vCount * 3);
+            for (let i = 0; i < vCount; i++) {
+                const cnt = colorCounts[i] || 1;
+                colArr[i * 3] = colorSums[i * 3] / cnt;
+                colArr[i * 3 + 1] = colorSums[i * 3 + 1] / cnt;
+                colArr[i * 3 + 2] = colorSums[i * 3 + 2] / cnt;
+            }
+
+            // Taubin silliqlash (hajmni kichraytirmasdan silliqlaydi!)
+            if (smoothPasses > 0) {
+                const neighbors = Array.from({ length: vCount }, () => new Set());
+                for (let i = 0; i < indices.length; i += 3) {
+                    const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                    neighbors[a].add(b); neighbors[a].add(c);
+                    neighbors[b].add(a); neighbors[b].add(c);
+                    neighbors[c].add(a); neighbors[c].add(b);
+                }
+                const tmp = new Float32Array(posArr.length);
+                const applyStep = (lambda) => {
+                    for (let i = 0; i < vCount; i++) {
+                        const nb = neighbors[i];
+                        if (nb.size === 0) {
+                            tmp[i * 3] = posArr[i * 3];
+                            tmp[i * 3 + 1] = posArr[i * 3 + 1];
+                            tmp[i * 3 + 2] = posArr[i * 3 + 2];
+                            continue;
+                        }
+                        let sx = 0, sy = 0, sz = 0;
+                        nb.forEach(j => {
+                            sx += posArr[j * 3];
+                            sy += posArr[j * 3 + 1];
+                            sz += posArr[j * 3 + 2];
+                        });
+                        const inv = 1 / nb.size;
+                        tmp[i * 3] = posArr[i * 3] + lambda * (sx * inv - posArr[i * 3]);
+                        tmp[i * 3 + 1] = posArr[i * 3 + 1] + lambda * (sy * inv - posArr[i * 3 + 1]);
+                        tmp[i * 3 + 2] = posArr[i * 3 + 2] + lambda * (sz * inv - posArr[i * 3 + 2]);
+                    }
+                    posArr.set(tmp);
+                };
+                for (let p = 0; p < smoothPasses; p++) {
+                    applyStep(0.45);
+                    applyStep(-0.46);
+                }
+            }
+
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+            geometry.setIndex(indices);
+            geometry.computeBoundingBox();
+
+            // Modelni markazlash va pastki qismini Y = 0 tekisligiga qo'yish (AR/VR stolda tekis turishi uchun!)
+            const bb = geometry.boundingBox;
+            const cx = (bb.min.x + bb.max.x) / 2;
+            const cz = (bb.min.z + bb.max.z) / 2;
+            const minY = bb.min.y;
+            geometry.translate(-cx, -minY, -cz);
+            geometry.computeBoundingBox();
+            geometry.computeVertexNormals();
+
+            return { geometry, vertCount: vCount, faceCount: indices.length / 3 };
+        }
+
+        // ============================================================
+        // 3D KO'RUVCHI (THREE.JS VIEWER)
+        // ============================================================
+        function getTargetRealMeters() {
+            const cm = Math.max(3, Math.min(300, parseFloat(document.getElementById('scale-cm').value) || 22));
+            return cm / 100;
+        }
+
+        function getRealWorldScaleFactor() {
+            if (!modelMesh) return 1;
+            const bb = modelMesh.geometry.boundingBox;
+            const h = Math.max(0.01, bb.max.y - bb.min.y);
+            return getTargetRealMeters() / h;
+        }
+
+        function setupViewerScene(geometry, vertCount, faceCount) {
+            document.getElementById('stat-verts').textContent = vertCount.toLocaleString();
+            document.getElementById('stat-faces').textContent = faceCount.toLocaleString();
+
+            const container = document.getElementById('three-container');
+            if (viewerAnimId) cancelAnimationFrame(viewerAnimId);
+            if (viewerRenderer) {
+                viewerRenderer.dispose();
+                container.innerHTML = '';
+            }
+
+            viewerScene = new THREE.Scene();
+            viewerScene.background = new THREE.Color(0x070d19);
+
+            viewerCamera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.05, 30);
+            viewerCamera.position.set(1.15, 0.95, 1.45);
+
+            viewerRenderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            viewerRenderer.setSize(container.clientWidth, container.clientHeight);
+            viewerRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            viewerRenderer.shadowMap.enabled = true;
+            viewerRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            viewerRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+            viewerRenderer.toneMappingExposure = 1.1;
+            container.appendChild(viewerRenderer.domElement);
+
+            viewerControls = new OrbitControls(viewerCamera, viewerRenderer.domElement);
+            viewerControls.enableDamping = true;
+            viewerControls.dampingFactor = 0.06;
+            viewerControls.target.set(0, 0.35, 0);
+
+            // Chiroqlar
+            viewerScene.add(new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.95));
+            const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
+            keyLight.position.set(2.2, 3.5, 2.5);
+            keyLight.castShadow = true;
+            keyLight.shadow.mapSize.set(1024, 1024);
+            viewerScene.add(keyLight);
+
+            const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.65);
+            rimLight.position.set(-2.5, 1.8, -2.2);
+            viewerScene.add(rimLight);
+
+            // Podium & Grid
+            const podium = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.62, 0.68, 0.05, 48),
+                new THREE.MeshStandardMaterial({ color: 0x111b2e, roughness: 0.55, metalness: 0.25 })
+            );
+            podium.position.y = -0.025;
+            podium.receiveShadow = true;
+            viewerScene.add(podium);
+
+            const gridHelper = new THREE.GridHelper(3, 24, 0x38bdf8, 0x1e293b);
+            gridHelper.position.y = -0.05;
+            viewerScene.add(gridHelper);
+
+            // 3D Model (Viewerda ko'rinish qulayligi uchun ~0.75 birlik balandlikda)
+            const mat = new THREE.MeshStandardMaterial({
+                vertexColors: true,
+                roughness: 0.52,
+                metalness: 0.08,
+                side: THREE.DoubleSide
+            });
+
+            if (modelMesh) {
+                modelMesh.geometry.dispose();
+                modelMesh.material.dispose();
+            }
+            modelMesh = new THREE.Mesh(geometry, mat);
+            modelMesh.castShadow = true;
+            modelMesh.receiveShadow = true;
+
+            const bb = geometry.boundingBox;
+            const maxDim = Math.max(0.01, bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z);
+            modelBaseUnitScale = 0.78 / maxDim;
+            modelMesh.scale.setScalar(modelBaseUnitScale);
+            viewerScene.add(modelMesh);
+
+            function animate() {
+                viewerAnimId = requestAnimationFrame(animate);
+                if (autoRotate && modelMesh) modelMesh.rotation.y += 0.006;
+                viewerControls.update();
+                viewerRenderer.render(viewerScene, viewerCamera);
+            }
+            animate();
+        }
+
+        function resizeViewer() {
+            if (!viewerRenderer || !viewerCamera) return;
+            const container = document.getElementById('three-container');
+            if (!container.clientWidth || !container.clientHeight) return;
+            viewerCamera.aspect = container.clientWidth / container.clientHeight;
+            viewerCamera.updateProjectionMatrix();
+            viewerRenderer.setSize(container.clientWidth, container.clientHeight);
+        }
+        window.addEventListener('resize', resizeViewer);
+
+        document.getElementById('btn-toggle-wire').addEventListener('click', () => {
+            if (modelMesh) modelMesh.material.wireframe = !modelMesh.material.wireframe;
+        });
+        document.getElementById('btn-toggle-auto').addEventListener('click', () => {
+            autoRotate = !autoRotate;
+            showToast(autoRotate ? 'Avto-aylanish yoqildi' : 'Avto-aylanish toʻxtatildi', 1500);
+        });
+
+        // ============================================================
+        // KUCHAYTIRILGAN AR DVIGATELI (UNIVERSAL + WEBXR ARCORE)
+        // ============================================================
+        const arContainer = document.getElementById('ar-view-container');
+        const arVideo = document.getElementById('ar-video');
+        const arCanvasHolder = document.getElementById('ar-canvas-container');
+        const arModeTag = document.getElementById('ar-mode-tag');
+        const arDiagText = document.getElementById('ar-diag-text');
+        const arStatusDot = document.getElementById('ar-status-dot');
+        const arInstruction = document.getElementById('ar-instruction');
+        const arScaleSlider = document.getElementById('ar-scale-slider');
+        const arScaleVal = document.getElementById('ar-scale-val');
+        const arDistSlider = document.getElementById('ar-dist-slider');
+        const arDistVal = document.getElementById('ar-dist-val');
+        const btnArWebXR = document.getElementById('btn-ar-webxr');
+
+        let arState = {
+            active: false,
+            mode: 'universal', // 'universal' | 'webxr'
+            touchMode: 'move', // 'move' | 'rotate'
+            gyroEnabled: true,
+            gyroHasData: false,
+            stream: null,
+            scene: null,
+            camera: null,
+            renderer: null,
+            anchorGroup: null,
+            model: null,
+            shadowPlane: null,
+            reticle: null,
+            animId: null,
+            xrSession: null,
+            hitTestSource: null,
+            xrPlaced: false,
+            userOffset: new THREE.Vector3(0, -0.18, -0.80),
+            userRotY: 0,
+            userScalePct: 100,
+            targetQuat: new THREE.Quaternion(),
+            baseQuatOffset: new THREE.Quaternion(),
+            hasBaseGyro: false
+        };
+
+        // Gimbal-lock siz DeviceOrientation -> Three.js Quaternion konvertori
+        const _zee = new THREE.Vector3(0, 0, 1);
+        const _euler = new THREE.Euler();
+        const _q0 = new THREE.Quaternion();
+        const _q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -PI/2 X bo'yicha
+
+        function orientationToQuaternion(alphaDeg, betaDeg, gammaDeg, screenOrientDeg, outQuat) {
+            const alpha = THREE.MathUtils.degToRad(alphaDeg || 0);
+            const beta = THREE.MathUtils.degToRad(betaDeg || 0);
+            const gamma = THREE.MathUtils.degToRad(gammaDeg || 0);
+            const orient = THREE.MathUtils.degToRad(screenOrientDeg || 0);
+            _euler.set(beta, alpha, -gamma, 'YXZ');
+            outQuat.setFromEuler(_euler);
+            outQuat.multiply(_q1);
+            outQuat.multiply(_q0.setFromAxisAngle(_zee, -orient));
+            return outQuat;
+        }
+
+        function onArDeviceOrientation(ev) {
+            if (!arState.active || arState.mode !== 'universal' || !arState.gyroEnabled) return;
+            if (ev.alpha === null && ev.beta === null && ev.gamma === null) return;
+
+            const screenAngle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+            const rawQ = new THREE.Quaternion();
+            orientationToQuaternion(ev.alpha, ev.beta, ev.gamma, screenAngle, rawQ);
+
+            if (!arState.hasBaseGyro) {
+                arState.baseQuatOffset.copy(rawQ).invert();
+                arState.hasBaseGyro = true;
+            }
+            arState.targetQuat.copy(arState.baseQuatOffset).multiply(rawQ);
+            if (!arState.gyroHasData) {
+                arState.gyroHasData = true;
+                updateArDiag();
+            }
+        }
+
+        function updateArDiag() {
+            if (arState.mode === 'webxr') {
+                arModeTag.textContent = 'WebXR ARCore (6DoF)';
+                arStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse';
+                arDiagText.textContent = arState.xrPlaced
+                    ? 'Model real sirtga joylashtirildi ✓'
+                    : 'Telefonni sekin harakatlantiring va sirtga bosing';
+                return;
+            }
+            const camOk = Boolean(arState.stream);
+            const gyroText = !arState.gyroEnabled ? 'Giro: Oʻchiq' : (arState.gyroHasData ? 'Giro: Faol ✓' : 'Giro: Kutilmoqda');
+            arModeTag.textContent = camOk ? 'Universal AR (Kamera)' : 'AR Simulyatsiya';
+            arStatusDot.className = camOk
+                ? 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse'
+                : 'w-2.5 h-2.5 rounded-full bg-amber-400';
+            arDiagText.textContent = `${camOk ? 'Orqa kamera ✓' : 'Kamera ulanmadi'} • ${gyroText}`;
+        }
+
+        async function requestGyroPermissionIfNeeded() {
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                try {
+                    const res = await DeviceOrientationEvent.requestPermission();
+                    return res === 'granted';
+                } catch {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        async function startRearCamera() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                throw new Error('Brauzer kamera API sini qoʻllamaydi (HTTPS tekshiring)');
+            }
+            const attempts = [
+                { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+                { video: { facingMode: 'environment' }, audio: false },
+                { video: true, audio: false }
+            ];
+            let lastErr = null;
+            for (const constraints of attempts) {
+                try {
+                    return await navigator.mediaDevices.getUserMedia(constraints);
+                } catch (e) {
+                    lastErr = e;
+                }
+            }
+            throw lastErr || new Error('Kamera ochilmadi');
+        }
+
+        function createArModelClone() {
+            const g = modelMesh.geometry.clone();
+            const m = modelMesh.material.clone();
+            m.wireframe = false;
+            const mesh = new THREE.Mesh(g, m);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            return mesh;
+        }
+
+        function applyArModelTransform() {
+            if (!arState.anchorGroup || !arState.model) return;
+            const s = getRealWorldScaleFactor() * (arState.userScalePct / 100);
+            arState.model.scale.setScalar(s);
+            arState.model.rotation.y = arState.userRotY;
+            if (arState.mode === 'universal') {
+                arState.anchorGroup.position.copy(arState.userOffset);
+            }
+        }
+
+        function buildArScene() {
+            arCanvasHolder.innerHTML = '';
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.02, 40);
+
+            const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.xr.enabled = true;
+            arCanvasHolder.appendChild(renderer.domElement);
+
+            // Realistik yorug'lik
+            scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.15));
+            const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+            sun.position.set(1.5, 3.2, 1.8);
+            sun.castShadow = true;
+            sun.shadow.mapSize.set(1024, 1024);
+            scene.add(sun);
+
+            // Model va real soya ushlagich guruhi
+            const anchorGroup = new THREE.Group();
+            const model = createArModelClone();
+            anchorGroup.add(model);
+
+            // Shaffof pol soyasi (obyektni haqiqiy stolda turgandek ko'rsatadi!)
+            const shadowPlane = new THREE.Mesh(
+                new THREE.PlaneGeometry(2.5, 2.5),
+                new THREE.ShadowMaterial({ opacity: 0.38 })
+            );
+            shadowPlane.rotation.x = -Math.PI / 2;
+            shadowPlane.receiveShadow = true;
+            anchorGroup.add(shadowPlane);
+
+            // Nozik joylashuv halqasi
+            const floorRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.11, 0.125, 40),
+                new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+            );
+            floorRing.rotation.x = -Math.PI / 2;
+            floorRing.position.y = 0.002;
+            anchorGroup.add(floorRing);
+
+            scene.add(anchorGroup);
+
+            // WebXR Reticle
+            const reticle = new THREE.Mesh(
+                new THREE.RingGeometry(0.06, 0.085, 32).rotateX(-Math.PI / 2),
+                new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide })
+            );
+            reticle.matrixAutoUpdate = false;
+            reticle.visible = false;
+            scene.add(reticle);
+
+            arState.scene = scene;
+            arState.camera = camera;
+            arState.renderer = renderer;
+            arState.anchorGroup = anchorGroup;
+            arState.model = model;
+            arState.shadowPlane = shadowPlane;
+            arState.reticle = reticle;
+
+            applyArModelTransform();
+        }
+
+        // AR Multi-Touch (bir marta bog'lanadi, xotira oqishisiz!)
+        const arTouch = { mode: 0, x0: 0, y0: 0, dist0: 1, angle0: 0, scale0: 100, rot0: 0 };
+
+        arCanvasHolder.addEventListener('touchstart', (e) => {
+            if (!arState.active) return;
+            e.preventDefault();
+            if (e.touches.length === 1) {
+                arTouch.mode = 1;
+                arTouch.x0 = e.touches[0].clientX;
+                arTouch.y0 = e.touches[0].clientY;
+            } else if (e.touches.length === 2) {
+                arTouch.mode = 2;
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                arTouch.dist0 = Math.max(10, Math.hypot(dx, dy));
+                arTouch.angle0 = Math.atan2(dy, dx);
+                arTouch.scale0 = arState.userScalePct;
+                arTouch.rot0 = arState.userRotY;
+            }
+        }, { passive: false });
+
+        arCanvasHolder.addEventListener('touchmove', (e) => {
+            if (!arState.active) return;
+            e.preventDefault();
+            if (arTouch.mode === 1 && e.touches.length === 1) {
+                const dx = e.touches[0].clientX - arTouch.x0;
+                const dy = e.touches[0].clientY - arTouch.y0;
+                arTouch.x0 = e.touches[0].clientX;
+                arTouch.y0 = e.touches[0].clientY;
+
+                if (arState.touchMode === 'rotate' || arState.mode === 'webxr') {
+                    arState.userRotY += dx * 0.012;
+                } else {
+                    const dist = Math.abs(arState.userOffset.z);
+                    arState.userOffset.x += dx * 0.0018 * dist;
+                    arState.userOffset.y -= dy * 0.0018 * dist;
+                }
+                applyArModelTransform();
+            } else if (arTouch.mode === 2 && e.touches.length === 2) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                const dist = Math.max(10, Math.hypot(dx, dy));
+                const angle = Math.atan2(dy, dx);
+
+                const nextScale = Math.max(20, Math.min(300, Math.round(arTouch.scale0 * (dist / arTouch.dist0))));
+                arState.userScalePct = nextScale;
+                arState.userRotY = arTouch.rot0 - (angle - arTouch.angle0);
+                arScaleSlider.value = nextScale;
+                arScaleVal.textContent = `${nextScale}%`;
+                applyArModelTransform();
+            }
+        }, { passive: false });
+
+        arCanvasHolder.addEventListener('touchend', (e) => {
+            if (e.touches.length === 0) arTouch.mode = 0;
+        });
+
+        // Desktop sichqoncha bilan ham AR test qilish
+        let arMouseDown = false, arMouseX = 0;
+        arCanvasHolder.addEventListener('mousedown', (e) => { arMouseDown = true; arMouseX = e.clientX; });
+        window.addEventListener('mousemove', (e) => {
+            if (!arMouseDown || !arState.active) return;
+            arState.userRotY += (e.clientX - arMouseX) * 0.01;
+            arMouseX = e.clientX;
+            applyArModelTransform();
+        });
+        window.addEventListener('mouseup', () => { arMouseDown = false; });
+
+        // AR NI BOSHLASH
+        document.getElementById('btn-start-ar').addEventListener('click', async () => {
+            if (!modelMesh) return;
+
+            // iOS 13+ uchun giroskop ruxsatini DARHOL user click ichida so'rash!
+            const gyroOk = await requestGyroPermissionIfNeeded();
+            arState.gyroEnabled = gyroOk;
+            arState.gyroHasData = false;
+            arState.hasBaseGyro = false;
+            arState.mode = 'universal';
+            arState.userOffset.set(0, -0.18, -0.80);
+            arState.userRotY = 0;
+            arState.userScalePct = 100;
+            arScaleSlider.value = 100;
+            arScaleVal.textContent = '100%';
+            arDistSlider.value = 80;
+            arDistVal.textContent = '0.8 m';
+            document.getElementById('lbl-ar-gyro').textContent = gyroOk ? 'Giro: Yoq' : 'Giro: Oʻchiq';
+
+            arContainer.classList.remove('hidden');
+            arState.active = true;
+            btnArWebXR.classList.toggle('hidden', !webXRArSupported);
+
+            buildArScene();
+
+            // Orqa kamerani ulash
+            try {
+                const stream = await startRearCamera();
+                arState.stream = stream;
+                arVideo.srcObject = stream;
+                arVideo.classList.remove('hidden');
+                await arVideo.play();
+            } catch (err) {
+                arState.stream = null;
+                arVideo.classList.add('hidden');
+                arContainer.style.background = 'radial-gradient(circle at center, #1e293b 0%, #020617 100%)';
+                showToast('Kamera ruxsati berilmadi — AR simulyatsiya rejimida ochildi', 3500);
+            }
+            updateArDiag();
+
+            window.addEventListener('deviceorientation', onArDeviceOrientation);
+
+            // Universal AR render sikli
+            const loop = () => {
+                if (!arState.active || arState.mode !== 'universal') return;
+                arState.animId = requestAnimationFrame(loop);
+                if (arState.gyroEnabled && arState.gyroHasData) {
+                    arState.camera.quaternion.slerp(arState.targetQuat, 0.2);
+                } else {
+                    arState.camera.quaternion.slerp(new THREE.Quaternion(), 0.15);
+                }
+                arState.renderer.render(arState.scene, arState.camera);
+            };
+            loop();
+        });
+
+        // WebXR ARCore (6DoF sirt aniqlash) ga o'tish
+        btnArWebXR.addEventListener('click', async () => {
+            if (!webXRArSupported || !arState.renderer) return;
+            try {
+                // Kamera oqimini vaqtincha yopamiz (WebXR o'zi kamerani oladi)
+                if (arState.stream) {
+                    arState.stream.getTracks().forEach(t => t.stop());
+                    arState.stream = null;
+                    arVideo.classList.add('hidden');
+                }
+                if (arState.animId) cancelAnimationFrame(arState.animId);
+
+                const session = await navigator.xr.requestSession('immersive-ar', {
+                    requiredFeatures: ['hit-test'],
+                    optionalFeatures: ['dom-overlay'],
+                    domOverlay: { root: document.getElementById('ar-overlay') }
+                });
+
+                arState.mode = 'webxr';
+                arState.xrSession = session;
+                arState.xrPlaced = false;
+                arState.anchorGroup.visible = false;
+                btnArWebXR.classList.add('hidden');
+
+                arState.renderer.xr.setReferenceSpaceType('local');
+                await arState.renderer.xr.setSession(session);
+
+                const viewerSpace = await session.requestReferenceSpace('viewer');
+                const hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
+                arState.hitTestSource = hitTestSource;
+
+                const onSelect = () => {
+                    if (arState.reticle.visible) {
+                        arState.anchorGroup.position.setFromMatrixPosition(arState.reticle.matrix);
+                        arState.anchorGroup.visible = true;
+                        arState.xrPlaced = true;
+                        updateArDiag();
+                    }
+                };
+                session.addEventListener('select', onSelect);
+                session.addEventListener('end', () => {
+                    arState.xrSession = null;
+                    arState.hitTestSource = null;
+                    if (arState.active) closeAR();
+                });
+
+                arInstruction.textContent = 'Yashil halqa koʻringanda ekranga bosing — model sirtga tushadi';
+                updateArDiag();
+
+                arState.renderer.setAnimationLoop((timestamp, frame) => {
+                    if (frame && arState.hitTestSource) {
+                        const refSpace = arState.renderer.xr.getReferenceSpace();
+                        const hits = frame.getHitTestResults(arState.hitTestSource);
+                        if (hits.length > 0) {
+                            const pose = hits[0].getPose(refSpace);
+                            arState.reticle.visible = true;
+                            arState.reticle.matrix.fromArray(pose.transform.matrix);
+                        } else {
+                            arState.reticle.visible = false;
+                        }
+                    }
+                    arState.renderer.render(arState.scene, arState.camera);
+                });
+            } catch (err) {
+                showToast('WebXR ARCore ishga tushmadi, Universal AR qolmoqda', 3000);
+            }
+        });
+
+        // AR tugmalari
+        document.getElementById('btn-ar-touch-mode').addEventListener('click', () => {
+            arState.touchMode = arState.touchMode === 'move' ? 'rotate' : 'move';
+            document.getElementById('lbl-ar-touch-mode').textContent = arState.touchMode === 'move' ? 'Surish' : 'Aylantirish';
+            showToast(arState.touchMode === 'move' ? '1 barmoq: Joyini surish' : '1 barmoq: Modelni aylantirish', 1500);
+        });
+
+        document.getElementById('btn-ar-gyro').addEventListener('click', async () => {
+            if (!arState.gyroEnabled) {
+                const ok = await requestGyroPermissionIfNeeded();
+                arState.gyroEnabled = ok;
+                arState.hasBaseGyro = false;
+            } else {
+                arState.gyroEnabled = false;
+            }
+            document.getElementById('lbl-ar-gyro').textContent = arState.gyroEnabled ? 'Giro: Yoq' : 'Giro: Oʻchiq';
+            updateArDiag();
+        });
+
+        document.getElementById('btn-ar-recenter').addEventListener('click', () => {
+            arState.hasBaseGyro = false;
+            arState.userOffset.set(0, -0.18, -(parseInt(arDistSlider.value, 10) / 100));
+            arState.userRotY = 0;
+            applyArModelTransform();
+            showToast('Model kamera markaziga keltirildi', 1400);
+        });
+
+        arScaleSlider.addEventListener('input', () => {
+            arState.userScalePct = parseInt(arScaleSlider.value, 10);
+            arScaleVal.textContent = `${arState.userScalePct}%`;
+            applyArModelTransform();
+        });
+
+        arDistSlider.addEventListener('input', () => {
+            const distM = parseInt(arDistSlider.value, 10) / 100;
+            arState.userOffset.z = -distM;
+            arDistVal.textContent = `${distM.toFixed(2)} m`;
+            applyArModelTransform();
+        });
+
+        // AR Rasm (Kamera + 3D Model kompozit snapshot)
+        document.getElementById('btn-ar-snapshot').addEventListener('click', () => {
+            if (!arState.renderer) return;
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            const snap = document.createElement('canvas');
+            snap.width = w; snap.height = h;
+            const ctx = snap.getContext('2d');
+
+            if (arState.stream && arVideo.videoWidth > 0) {
+                // object-fit: cover nisbatida videoni chizish
+                const vw = arVideo.videoWidth, vh = arVideo.videoHeight;
+                const scale = Math.max(w / vw, h / vh);
+                const dw = vw * scale, dh = vh * scale;
+                ctx.drawImage(arVideo, (w - dw) / 2, (h - dh) / 2, dw, dh);
+            } else {
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(0, 0, w, h);
+            }
+            arState.renderer.render(arState.scene, arState.camera);
+            ctx.drawImage(arState.renderer.domElement, 0, 0, w, h);
+
+            const link = document.createElement('a');
+            link.download = `AR_3D_model_${Date.now()}.png`;
+            link.href = snap.toDataURL('image/png');
+            link.click();
+            showToast('AR surat saqlandi! 📸');
+        });
+
+        function closeAR() {
+            arState.active = false;
+            window.removeEventListener('deviceorientation', onArDeviceOrientation);
+            if (arState.animId) cancelAnimationFrame(arState.animId);
+            if (arState.xrSession) {
+                try { arState.xrSession.end(); } catch {}
+                arState.xrSession = null;
+            }
+            if (arState.renderer) {
+                arState.renderer.setAnimationLoop(null);
+                arState.renderer.dispose();
+                arState.renderer = null;
+            }
+            if (arState.stream) {
+                arState.stream.getTracks().forEach(t => t.stop());
+                arState.stream = null;
+            }
+            arVideo.srcObject = null;
+            arContainer.classList.add('hidden');
+        }
+        document.getElementById('btn-close-ar').addEventListener('click', closeAR);
+
+        // ============================================================
+        // VR REJIMI (GALEREYA + CARDBOARD STEREO + GIRO + BLUETOOTH PULT)
+        // ============================================================
+        const vrContainer = document.getElementById('vr-view-container');
+        const vrCanvasHolder = document.getElementById('vr-canvas-container');
+        const vrStereoDivider = document.getElementById('vr-stereo-divider');
+        const vrModeTitle = document.getElementById('vr-mode-title');
+        const vrGamepadStatus = document.getElementById('vr-gamepad-status');
+
+        let vrState = {
+            active: false,
+            stereo: false,
+            gyro: false,
+            scene: null,
+            camera: null,
+            stereoCam: null,
+            renderer: null,
+            controls: null,
+            model: null,
+            animId: null,
+            targetQuat: new THREE.Quaternion(),
+            baseQuat: new THREE.Quaternion(),
+            hasBaseGyro: false
+        };
+
+        function onVrDeviceOrientation(ev) {
+            if (!vrState.active || !vrState.gyro) return;
+            if (ev.alpha === null && ev.beta === null) return;
+            const screenAngle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+            const q = new THREE.Quaternion();
+            orientationToQuaternion(ev.alpha, ev.beta, ev.gamma, screenAngle, q);
+            if (!vrState.hasBaseGyro) {
+                vrState.baseQuat.copy(q).invert();
+                vrState.hasBaseGyro = true;
+            }
+            vrState.targetQuat.copy(vrState.baseQuat).multiply(q);
+        }
+
+        document.getElementById('btn-start-vr').addEventListener('click', async () => {
+            if (!modelMesh) return;
+            vrContainer.classList.remove('hidden');
+            vrState.active = true;
+            vrState.stereo = false;
+            vrState.gyro = false;
+            vrState.hasBaseGyro = false;
+            vrStereoDivider.classList.add('hidden');
+            vrModeTitle.textContent = 'VR Galereya (360°)';
+
+            vrCanvasHolder.innerHTML = '';
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x030712);
+            scene.fog = new THREE.FogExp2(0x030712, 0.09);
+
+            const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.05, 40);
+            camera.position.set(0, 1.45, 2.0);
+
+            const stereoCam = new THREE.StereoCamera();
+            stereoCam.eyeSep = 0.064;
+
+            const renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            vrCanvasHolder.appendChild(renderer.domElement);
+
+            const controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.target.set(0, 1.2, 0);
+            controls.maxPolarAngle = Math.PI * 0.52;
+
+            // VR Muzey muhiti
+            scene.add(new THREE.HemisphereLight(0xc7d2fe, 0x0f172a, 0.65));
+            const spot = new THREE.SpotLight(0x38bdf8, 8, 12, Math.PI / 5, 0.45, 1.2);
+            spot.position.set(0, 4.2, 0.8);
+            spot.castShadow = true;
+            scene.add(spot);
+
+            const warmLight = new THREE.PointLight(0xf59e0b, 2.5, 8);
+            warmLight.position.set(-2.5, 2.4, -1.5);
+            scene.add(warmLight);
+
+            // Pol + Grid
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(24, 24),
+                new THREE.MeshStandardMaterial({ color: 0x0b1222, roughness: 0.4, metalness: 0.3 })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+            scene.add(new THREE.GridHelper(18, 36, 0x1e3a8a, 0x0f172a));
+
+            // Podium
+            const pedestal = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.55, 0.62, 0.9, 40),
+                new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.35, metalness: 0.5 })
+            );
+            pedestal.position.y = 0.45;
+            pedestal.receiveShadow = true;
+            scene.add(pedestal);
+
+            const neonRing = new THREE.Mesh(
+                new THREE.TorusGeometry(0.56, 0.015, 16, 60),
+                new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+            );
+            neonRing.rotation.x = Math.PI / 2;
+            neonRing.position.y = 0.905;
+            scene.add(neonRing);
+
+            // 8 ta muzey ustunlari
+            const pillarGeo = new THREE.CylinderGeometry(0.14, 0.14, 4.5, 16);
+            const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+            for (let i = 0; i < 8; i++) {
+                const a = (i / 8) * Math.PI * 2;
+                const p = new THREE.Mesh(pillarGeo, pillarMat);
+                p.position.set(Math.cos(a) * 5.2, 2.25, Math.sin(a) * 5.2);
+                scene.add(p);
+            }
+
+            // 3D Model
+            const vrModel = createArModelClone();
+            vrModel.scale.setScalar(modelBaseUnitScale * 1.15);
+            vrModel.position.set(0, 0.92, 0);
+            scene.add(vrModel);
+
+            vrState.scene = scene;
+            vrState.camera = camera;
+            vrState.stereoCam = stereoCam;
+            vrState.renderer = renderer;
+            vrState.controls = controls;
+            vrState.model = vrModel;
+
+            window.addEventListener('deviceorientation', onVrDeviceOrientation);
+
+            const vrLoop = () => {
+                if (!vrState.active) return;
+                vrState.animId = requestAnimationFrame(vrLoop);
+                vrModel.rotation.y += 0.004;
+
+                // Bluetooth Gamepad / VR Pult tekshiruvi
+                const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+                let padFound = false;
+                for (const pad of pads) {
+                    if (!pad) continue;
+                    padFound = true;
+                    const ax = pad.axes[0] || 0;
+                    const ay = pad.axes[1] || 0;
+                    if (Math.abs(ax) > 0.15) vrModel.rotation.y += ax * 0.04;
+                    if (Math.abs(ay) > 0.15) {
+                        const s = Math.max(0.3, Math.min(2.5, vrModel.scale.x - ay * 0.02));
+                        vrModel.scale.setScalar(s);
+                    }
+                }
+                vrGamepadStatus.textContent = padFound ? 'Bluetooth pult ulangan ✓' : (vrState.stereo ? 'Cardboard Stereo' : '360° koʻrish');
+
+                if (vrState.gyro && vrState.hasBaseGyro) {
+                    camera.quaternion.slerp(vrState.targetQuat, 0.18);
+                } else {
+                    controls.update();
+                }
+
+                const w = window.innerWidth;
+                const h = window.innerHeight;
+                if (vrState.stereo) {
+                    stereoCam.aspect = 0.5;
+                    camera.aspect = (w / 2) / h;
+                    camera.updateProjectionMatrix();
+                    stereoCam.update(camera);
+
+                    renderer.setScissorTest(true);
+                    renderer.setScissor(0, 0, w / 2, h);
+                    renderer.setViewport(0, 0, w / 2, h);
+                    renderer.render(scene, stereoCam.cameraL);
+
+                    renderer.setScissor(w / 2, 0, w / 2, h);
+                    renderer.setViewport(w / 2, 0, w / 2, h);
+                    renderer.render(scene, stereoCam.cameraR);
+                    renderer.setScissorTest(false);
+                } else {
+                    camera.aspect = w / h;
+                    camera.updateProjectionMatrix();
+                    renderer.setViewport(0, 0, w, h);
+                    renderer.render(scene, camera);
+                }
+            };
+            vrLoop();
+        });
+
+        document.getElementById('btn-vr-stereo').addEventListener('click', async () => {
+            vrState.stereo = !vrState.stereo;
+            vrStereoDivider.classList.toggle('hidden', !vrState.stereo);
+            vrModeTitle.textContent = vrState.stereo ? 'VR Koʻzoynak (Stereo)' : 'VR Galereya (360°)';
+            if (vrState.stereo) {
+                const ok = await requestGyroPermissionIfNeeded();
+                vrState.gyro = ok;
+                vrState.hasBaseGyro = false;
+                if (vrContainer.requestFullscreen) {
+                    try { await vrContainer.requestFullscreen(); } catch {}
+                }
+                showToast('Stereo VR yoqildi — telefonni gorizontal tuting');
+            } else if (document.fullscreenElement) {
+                try { await document.exitFullscreen(); } catch {}
+            }
+        });
+
+        document.getElementById('btn-vr-gyro').addEventListener('click', async () => {
+            if (!vrState.gyro) {
+                const ok = await requestGyroPermissionIfNeeded();
+                vrState.gyro = ok;
+                vrState.hasBaseGyro = false;
+                showToast(ok ? 'VR Giroskop yoqildi' : 'Giroskop ruxsati berilmadi');
+            } else {
+                vrState.gyro = false;
+                showToast('VR Giroskop oʻchirildi');
+            }
+        });
+
+        document.getElementById('btn-close-vr').addEventListener('click', async () => {
+            vrState.active = false;
+            window.removeEventListener('deviceorientation', onVrDeviceOrientation);
+            if (vrState.animId) cancelAnimationFrame(vrState.animId);
+            if (vrState.renderer) {
+                vrState.renderer.dispose();
+                vrState.renderer = null;
+            }
+            if (document.fullscreenElement) {
+                try { await document.exitFullscreen(); } catch {}
+            }
+            vrContainer.classList.add('hidden');
+        });
+
+        window.addEventListener('resize', () => {
+            if (arState.active && arState.renderer && arState.mode === 'universal') {
+                arState.camera.aspect = window.innerWidth / window.innerHeight;
+                arState.camera.updateProjectionMatrix();
+                arState.renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+            if (vrState.active && vrState.renderer) {
+                vrState.renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        });
+
+        // ============================================================
+        // 3D EKSPORT (.GLB BINARY, .OBJ, .STL BINARY)
+        // ============================================================
+        function downloadBlob(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+        }
+
+        function createExportMesh() {
+            const clone = createArModelClone();
+            clone.scale.setScalar(getRealWorldScaleFactor());
+            clone.updateMatrixWorld(true);
+            return clone;
+        }
+
+        document.getElementById('btn-export-glb').addEventListener('click', () => {
+            if (!modelMesh) return;
+            const exporter = new GLTFExporter();
+            exporter.parse(
+                createExportMesh(),
+                (buffer) => {
+                    downloadBlob(new Blob([buffer], { type: 'model/gltf-binary' }), '3view_model.glb');
+                    showToast('.GLB (binary) eksport qilindi ✓');
+                },
+                (err) => {
+                    console.error(err);
+                    showToast('.GLB eksportda xatolik');
+                },
+                { binary: true }
+            );
+        });
+
+        document.getElementById('btn-export-obj').addEventListener('click', () => {
+            if (!modelMesh) return;
+            const exporter = new OBJExporter();
+            const text = exporter.parse(createExportMesh());
+            downloadBlob(new Blob([text], { type: 'text/plain' }), '3view_model.obj');
+            showToast('.OBJ eksport qilindi ✓');
+        });
+
+        document.getElementById('btn-export-stl').addEventListener('click', () => {
+            if (!modelMesh) return;
+            const exporter = new STLExporter();
+            const dataView = exporter.parse(createExportMesh(), { binary: true });
+            downloadBlob(new Blob([dataView], { type: 'application/octet-stream' }), '3view_model.stl');
+            showToast('.STL (3D printer uchun) eksport qilindi ✓');
+        });
+    </script>
+</body>
+</html>
